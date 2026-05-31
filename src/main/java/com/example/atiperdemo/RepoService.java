@@ -1,20 +1,18 @@
 package com.example.atiperdemo;
 
 import io.micrometer.common.util.StringUtils;
-import org.jspecify.annotations.NonNull;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Service;
 import org.springframework.util.CollectionUtils;
 import org.springframework.web.client.RestClient;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 @Service
 public class RepoService {
+
     private final RestClient restClient;
 
     public RepoService(RestClient restClient) {
@@ -22,8 +20,7 @@ public class RepoService {
     }
 
     public List<GitHubRepo> list(String username) {
-
-        List<GitHubRepoDto> repos = restClient.get()
+        var repos = restClient.get()
                 .uri("/users/{username}/repos", username)
                 .retrieve()
                 .onStatus(
@@ -32,40 +29,50 @@ public class RepoService {
                             throw new UserNotFoundException(username);
                         }
                 )
-                .body(new ParameterizedTypeReference<>() {
+                .body(new ParameterizedTypeReference<List<GitHubRepoDto>>() {
                 });
-        return repos != null
-                ? repos.stream()
-                .filter(Objects::nonNull)
-                .filter(r -> !Boolean.TRUE.equals(r.getFork()))
-                .map(it -> mapRepo(it, restClient))
-                .collect(Collectors.toList())
-                : Collections.emptyList();
-    }
 
-    private static @NonNull GitHubRepo mapRepo(GitHubRepoDto it, RestClient restClient) {
-        GitHubRepo repo = new GitHubRepo();
-        repo.setName(it.getName());
-        repo.setUserLogin(it.getOwner().getLogin());
-        if (StringUtils.isNotBlank(it.getBranchesUrl())) {
-            retrieveBranches(it, restClient, repo);
+        if (repos == null) {
+            return Collections.emptyList();
         }
-        return repo;
+
+        return repos.stream()
+                .filter(Objects::nonNull)
+                .filter(repo -> !Boolean.TRUE.equals(repo.fork()))
+                .map(this::mapRepo)
+                .toList();
     }
 
-    private static void retrieveBranches(GitHubRepoDto it, RestClient restClient, GitHubRepo repo) {
-        String branchUrl = it.getBranchesUrl().replace("{/branch}", "");
-        List<BranchDto> branchDtoList = restClient.get()
+    private GitHubRepo mapRepo(GitHubRepoDto repoDto) {
+        var branches = StringUtils.isNotBlank(repoDto.branchesUrl())
+                ? retrieveBranches(repoDto.branchesUrl())
+                : Collections.<Branch>emptyList();
+
+        return new GitHubRepo(
+                repoDto.name(),
+                repoDto.owner().login(),
+                branches
+        );
+    }
+
+    private List<Branch> retrieveBranches(String branchesUrl) {
+        var branchUrl = branchesUrl.replace("{/branch}", "");
+
+        var branchDtoList = restClient.get()
                 .uri(branchUrl)
                 .retrieve()
-                .body(new ParameterizedTypeReference<>() {
+                .body(new ParameterizedTypeReference<List<BranchDto>>() {
                 });
-        repo.setBranches(new ArrayList<>());
-        if (!CollectionUtils.isEmpty(branchDtoList)) {
-            branchDtoList.forEach(branchDto -> {
-                String sha = branchDto.getCommit() != null ? branchDto.getCommit().getSha() : null;
-                repo.getBranches().add(new Branch(branchDto.getName(), sha));
-            });
+
+        if (CollectionUtils.isEmpty(branchDtoList)) {
+            return Collections.emptyList();
         }
+
+        return branchDtoList.stream()
+                .map(branchDto -> new Branch(
+                        branchDto.name(),
+                        branchDto.commit() != null ? branchDto.commit().sha() : null
+                ))
+                .toList();
     }
 }
