@@ -1,0 +1,5 @@
+spring:
+  application:
+    name: atiperdemo
+github:
+  api-url: https://api.github.com
